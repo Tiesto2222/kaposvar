@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # OSM-adat előzetes letöltése a data/ mappába (Linux / macOS / Git Bash)
-# Használat: a projekt gyökeréből:  bash tools/osm-letoltes.sh
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p data

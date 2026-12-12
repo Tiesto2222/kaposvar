@@ -6,22 +6,32 @@
   <title>Kaposvár VR terepasztal</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1e232b; font-family: "Segoe UI", system-ui, sans-serif; }
-    #ui { position: absolute; top: 12px; left: 12px; width: min(420px, calc(100% - 24px)); color: #e8edf2;
-          background: rgba(20, 24, 30, .86); border-radius: 14px; padding: 14px 16px; box-sizing: border-box; z-index: 5;
+    #ui { position: absolute; top: 12px; left: 12px; width: min(440px, calc(100% - 24px)); max-height: calc(100% - 70px); overflow-y: auto;
+          color: #e8edf2; background: rgba(20, 24, 30, .88); border-radius: 14px; padding: 14px 16px; box-sizing: border-box; z-index: 5;
           box-shadow: 0 6px 24px rgba(0,0,0,.35); }
     #ui h1 { margin: 0 0 4px; font-size: 20px; color: #ffd36b; }
+    #ui h2 { margin: 14px 0 6px; font-size: 15px; color: #ffffff; border-top: 1px solid #3a4350; padding-top: 10px; }
     #ui .sub { font-size: 12px; color: #9fb3c8; margin-bottom: 10px; }
     #status { font-size: 13px; line-height: 1.4; min-height: 36px; }
     #track { height: 6px; background: #39414c; border-radius: 3px; margin: 8px 0 10px; overflow: hidden; }
     #bar { height: 100%; width: 0; background: #ffd36b; transition: width .3s; }
     #loader.done #track { display: none; }
     .btns { display: flex; gap: 6px; flex-wrap: wrap; }
-    button.b { background: #2d3540; color: #e8edf2; border: 1px solid #4a5563; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+    button.b, select { background: #2d3540; color: #e8edf2; border: 1px solid #4a5563; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+    select { width: 100%; margin: 4px 0; }
     button.b:hover:not(:disabled) { background: #3b4552; }
     button.b:disabled { opacity: .4; cursor: default; }
-    button.b:focus-visible { outline: 2px solid #ffd36b; outline-offset: 2px; }
+    button.b:focus-visible, select:focus-visible { outline: 2px solid #ffd36b; outline-offset: 2px; }
     #info { margin-top: 10px; font-size: 13px; line-height: 1.45; }
     #info:empty { display: none; }
+    .ends { font-size: 13px; line-height: 1.5; }
+    .ends .lbl { color: #9fb3c8; display: inline-block; width: 58px; }
+    .sum { font-size: 14px; margin: 6px 0; }
+    .sum.foot b { color: #4fc3f7; } .sum.car b { color: #ff8a6b; }
+    .mut { color: #8796a8; font-size: 12px; }
+    .err { color: #ff9a8a; font-size: 13px; }
+    details { font-size: 12.5px; margin-top: 6px; } summary { cursor: pointer; color: #cfd8e2; }
+    ol { margin: 4px 0 0; padding-left: 20px; line-height: 1.45; }
     #help { margin-top: 10px; font-size: 11.5px; color: #8796a8; line-height: 1.45; }
     #attr { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: #9aa5b1; z-index: 5; }
     #attr a { color: #b9c6d3; }
@@ -38,22 +48,40 @@
 <body>
   <div id="ui">
     <h1>Kaposvár VR terepasztal</h1>
-    <div class="sub">Valós OpenStreetMap-épületek és domborzat · Meta Quest 3 / WebXR</div>
+    <div class="sub">Valós OSM-épületek, domborzat és útvonaltervezés · Meta Quest 3 / WebXR</div>
     <div id="loader">
       <div id="status" aria-live="polite">Indítás…</div>
       <div id="track"><div id="bar"></div></div>
     </div>
     <div class="btns">
+      <button class="b" id="homeBtn" type="button">⌂ Otthon (H)</button>
       <button class="b" id="mapBtn" type="button">Térkép ⇄ légifotó (M)</button>
       <button class="b" id="lblBtn" type="button">Feliratok (L)</button>
       <button class="b" id="saveBtn" type="button" disabled title="A letöltött OSM-adat mentése a data/ mappába">OSM-adat mentése</button>
     </div>
     <div id="info" aria-live="polite"></div>
-    <div id="help">Egér: forgatás (bal gomb), mozgatás (jobb gomb), zoom (görgő), kattintás: épület-infó · R: visszaállítás.<br>
+
+    <div id="routeBox" hidden>
+      <h2>Útvonaltervező</h2>
+      <div class="ends">
+        <div><span class="lbl">Honnan:</span><span id="startLbl">—</span></div>
+        <div><span class="lbl">Hová:</span><span id="destLbl">—</span></div>
+      </div>
+      <label for="destSel" class="mut">Nevezetes célpontok (távolság otthonról):</label>
+      <select id="destSel"></select>
+      <div class="btns">
+        <button class="b" id="startHomeBtn" type="button">Indulás: otthonról</button>
+        <button class="b" id="swapBtn" type="button">⇅ Csere</button>
+      </div>
+      <div id="routeOut" aria-live="polite"></div>
+    </div>
+
+    <div id="help">Kattintás egy épületre / pontra: <b>cél</b> · Shift+kattintás: <b>indulási pont</b> · N: következő nevezetes cél.<br>
+      Egér: forgatás (bal), mozgatás (jobb), zoom (görgő) · R: visszaállítás.<br>
       Questen: nyomd meg az <b>ENTER VR</b> gombot lent.</div>
   </div>
   <div id="attr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> közreműködők ·
-    Domborzat: AWS Terrain Tiles · Légifotó: Esri World Imagery</div>
+    Domborzat: AWS Terrain Tiles · Geokódolás: Nominatim · Légifotó: Esri World Imagery</div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

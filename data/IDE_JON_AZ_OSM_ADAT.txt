@@ -1,1 +1,1 @@
-Ide kerül a kaposvar-osm.json (lásd README: Adatok előzetes letöltése).
+Ide kerül a kaposvar-osm.json (lásd README: OSM-adat előzetes letöltése).

@@ -1,11 +1,11 @@
 // ============================================================
 //  Épületgeometria-generátor (Three.js-független, tesztelhető)
 //  Falak ablak-UV-vel, tetőformák: flat, gabled, hipped, pyramidal,
-//  skillion, mansard (behúzott), dome, cone, onion + building:part
+//  skillion, mansard, dome, cone, onion + building:part.
+//  Részletes zónában: lábazat és kémények.
 // ============================================================
 import { signedArea, pointInRing, ringCentroid, parseLength } from './osm.js';
 
-/* ---------- Növekvő vertex-puffer ---------- */
 export class Buf {
   constructor(cap = 1 << 15) {
     this.cap = cap; this.n = 0;
@@ -26,7 +26,7 @@ export class Buf {
     this.uv[i * 2] = u; this.uv[i * 2 + 1] = v;
     this.col[i * 3] = c[0]; this.col[i * 3 + 1] = c[1]; this.col[i * 3 + 2] = c[2];
   }
-  /** Háromszög; a csúcssorrendet a kívánt normálirányhoz (want) igazítja. */
+  /** Háromszög, a csúcssorrendet a kívánt normálirányhoz (want) igazítva. */
   tri(a, b, c, want, col, ua = [0, 0], ub = [0, 0], uc = [0, 0]) {
     const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
     const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
@@ -43,16 +43,30 @@ export class Buf {
       this.vert(a, n, ua[0], ua[1], col); this.vert(b, n, ub[0], ub[1], col); this.vert(c, n, uc[0], uc[1], col);
     }
   }
+  /** Tengelyhez igazított doboz (x,z középpont, félméretek, y0..y1), elforgatva u irányba. */
+  box(cx, cz, ux, uz, hu, hv, y0, y1, col) {
+    const vx = -uz, vz = ux;
+    const P = (su, sv, y) => [cx + ux * hu * su + vx * hv * sv, y, cz + uz * hu * su + vz * hv * sv];
+    const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (let i = 0; i < 4; i++) {
+      const [a1, b1] = c[i], [a2, b2] = c[(i + 1) % 4];
+      const mx = (a1 + a2) / 2, mz = (b1 + b2) / 2;
+      const want = [ux * mx + vx * mz, 0, uz * mx + vz * mz];
+      this.tri(P(a1, b1, y0), P(a2, b2, y0), P(a2, b2, y1), want, col);
+      this.tri(P(a1, b1, y0), P(a2, b2, y1), P(a1, b1, y1), want, col);
+    }
+    this.tri(P(-1, -1, y1), P(1, -1, y1), P(1, 1, y1), [0, 1, 0], col);
+    this.tri(P(-1, -1, y1), P(1, 1, y1), P(-1, 1, y1), [0, 1, 0], col);
+  }
   trimmed() {
     return { pos: this.pos.subarray(0, this.n * 3), nor: this.nor.subarray(0, this.n * 3),
       uv: this.uv.subarray(0, this.n * 2), col: this.col.subarray(0, this.n * 3), count: this.n };
   }
 }
 
-/* ---------- Segédfüggvények ---------- */
-const hash = (n) => { let x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
+const hash = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
 const srgb2lin = (c) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-const hex = (h) => { const v = parseInt(h.slice(1), 16); return [srgb2lin((v >> 16 & 255) / 255), srgb2lin((v >> 8 & 255) / 255), srgb2lin((v & 255) / 255)]; };
+export const hex = (h) => { const v = parseInt(h.slice(1), 16); return [srgb2lin((v >> 16 & 255) / 255), srgb2lin((v >> 8 & 255) / 255), srgb2lin((v & 255) / 255)]; };
 const jitter = (c, r, amt = 0.05) => c.map((v, i) => Math.max(0, Math.min(1, v * (1 + (hash(r * 7.3 + i) - 0.5) * 2 * amt))));
 const num = (v) => { const f = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(f) ? f : undefined; };
 
@@ -65,12 +79,13 @@ const PAL = {
   roofTile: ['#a5523a', '#b3603f', '#94493a', '#9c5842', '#b8694a', '#8d4632'].map(hex),
   roofSlate: ['#5a5d63', '#64676b', '#4e5257'].map(hex),
   roofFlat: ['#9a9a97', '#8e9092', '#a3a29d', '#868887'].map(hex),
-  copper: hex('#5f9a85'), towerSlate: hex('#474b52')
+  copper: hex('#5f9a85'), towerSlate: hex('#474b52'), brick: hex('#8a4a36'), socle: hex('#8f8a82')
 };
 
 const NOWIN = new Set(['garage', 'garages', 'carport', 'shed', 'roof', 'storage_tank', 'silo', 'transformer_tower', 'service', 'ruins', 'container', 'tank', 'bunker', 'kiosk']);
 const FLAT_TYPES = new Set(['industrial', 'warehouse', 'garages', 'garage', 'carport', 'roof', 'service', 'parking', 'construction', 'storage_tank', 'silo', 'transformer_tower', 'container', 'grandstand', 'sports_hall', 'supermarket', 'manufacture', 'kiosk']);
 const CHURCH = new Set(['church', 'cathedral', 'chapel', 'basilica', 'temple', 'synagogue', 'mosque']);
+const HOUSEY = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'residential', 'yes', 'bungalow', 'farm']);
 
 function defaults(type, area) {
   switch (type) {
@@ -101,7 +116,7 @@ function hull(pts) {
   return lo.concat(up);
 }
 
-/** Minimális területű befoglaló téglalap (orientált), u = hossztengely. */
+/** Minimális területű orientált befoglaló téglalap, u = hossztengely. */
 export function obb(pts) {
   const h = hull(pts);
   let best = null;
@@ -126,82 +141,76 @@ export function obb(pts) {
   return o;
 }
 
-/** Lineáris függvény a helyi síkon: L(p) = A*x + B*z + C, megadva e (hossz) / d (kereszt) tengelyekkel. */
 function lin(b, ae, ad, k) {
   const A = ae * b.ux + ad * b.vx, B = ae * b.uz + ad * b.vz;
   return { A, B, C: k - A * b.cx - B * b.cz };
 }
 const evalL = (L, p) => L.A * p[0] + L.B * p[1] + L.C;
 
-/** Sutherland–Hodgman vágás: megtartja ahol f(p) <= 0. */
 function clipHalf(poly, f) {
   const out = [];
   for (let i = 0; i < poly.length; i++) {
     const p = poly[i], q = poly[(i + 1) % poly.length];
     const fp = f(p), fq = f(q);
     if (fp <= 1e-9) out.push(p);
-    if ((fp <= 1e-9) !== (fq <= 1e-9)) {
-      const t = fp / (fp - fq);
-      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
-    }
+    if ((fp <= 1e-9) !== (fq <= 1e-9)) { const t = fp / (fp - fq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
   }
   return out;
 }
 
-/** Gyűrűbe beszúrja azokat a pontokat, ahol f előjelet vált (tetőgerinc/él a falon). */
 function insertCrossings(ring, f) {
   const out = [];
   for (let i = 0; i < ring.length; i++) {
     const p = ring[i], q = ring[(i + 1) % ring.length];
     out.push(p);
     const fp = f(p), fq = f(q);
-    if ((fp > 1e-6 && fq < -1e-6) || (fp < -1e-6 && fq > 1e-6)) {
-      const t = fp / (fp - fq);
-      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
-    }
+    if ((fp > 1e-6 && fq < -1e-6) || (fp < -1e-6 && fq > 1e-6)) { const t = fp / (fp - fq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
   }
   return out;
 }
 
 function perimeter(r) { let s = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; s += Math.hypot(q[0] - p[0], q[1] - p[1]); } return s; }
 
-/** Gyűrű befelé tolása w távolsággal (gérvágás). null ha érvénytelen. */
+/** Gyűrű befelé (w>0) vagy kifelé (w<0) tolása. Pozitív (CCW a képletben) gyűrűt vár. */
 function insetRing(r, w) {
   const n = r.length, out = [];
   const nrm = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [dz / l, -dx / l]; };
+  const aw = Math.abs(w);
   for (let i = 0; i < n; i++) {
     const a = r[(i - 1 + n) % n], p = r[i], b = r[(i + 1) % n];
     const n1 = nrm(a, p), n2 = nrm(p, b);
     const dot = n1[0] * n2[0] + n1[1] * n2[1];
     let mx = (n1[0] + n2[0]) / Math.max(0.15, 1 + dot) * w, mz = (n1[1] + n2[1]) / Math.max(0.15, 1 + dot) * w;
-    const ml = Math.hypot(mx, mz); if (ml > 2.5 * w) { mx *= 2.5 * w / ml; mz *= 2.5 * w / ml; }
+    const ml = Math.hypot(mx, mz); if (ml > 2.5 * aw) { mx *= 2.5 * aw / ml; mz *= 2.5 * aw / ml; }
     out.push([p[0] - mx, p[1] - mz]);
   }
-  for (let i = 0; i < n; i++) {
-    const p = r[i], q = r[(i + 1) % n], P = out[i], Q = out[(i + 1) % n];
-    if ((q[0] - p[0]) * (Q[0] - P[0]) + (q[1] - p[1]) * (Q[1] - P[1]) <= 0) return null;
+  if (w > 0) {
+    for (let i = 0; i < n; i++) {
+      const p = r[i], q = r[(i + 1) % n], P = out[i], Q = out[(i + 1) % n];
+      if ((q[0] - p[0]) * (Q[0] - P[0]) + (q[1] - p[1]) * (Q[1] - P[1]) <= 0) return null;
+    }
+    const A0 = signedArea(r), A1 = signedArea(out);
+    if (Math.sign(A0) !== Math.sign(A1) || Math.abs(A1) < 0.12 * Math.abs(A0)) return null;
   }
-  const A0 = signedArea(r), A1 = signedArea(out);
-  if (Math.sign(A0) !== Math.sign(A1) || Math.abs(A1) < 0.12 * Math.abs(A0)) return null;
   return out;
 }
 
 const orient = (r, positive) => { const a = signedArea(r); return (a > 0) === positive ? r : r.slice().reverse(); };
 
-/* ---------- Fő generátor ---------- */
 /**
- * @param {Array} buildings  parseOSM().buildings
- * @param {object} hf        HeightField ( at(x,z) )
- * @param {Function} triangulate (contour, holes) => [[i,j,k],...]  (összefűzött pontlistára)
- * @param {Function} parseColor (string) => [r,g,b] lineáris | null
- * @param {object} proj      Projection (bbox-szűréshez)
+ * @param buildings parseOSM().buildings
+ * @param hf HeightField
+ * @param triangulate (contour, holes) => [[i,j,k],...]
+ * @param parseColor (string) => [r,g,b] | null
+ * @param proj Projection
+ * @param opts { detail: {x, z, r} }  részletes zóna
  */
-export function generateBuildings(buildings, hf, triangulate, parseColor, proj) {
+export function generateBuildings(buildings, hf, triangulate, parseColor, proj, opts = {}) {
   const walls = new Buf(1 << 17), wallsPlain = new Buf(1 << 15), roofs = new Buf(1 << 17);
   const picks = [];
-  const stats = { total: 0, parts: 0, skippedOutlines: 0, pitched: 0, tagged: 0 };
+  const stats = { total: 0, parts: 0, skippedOutlines: 0, pitched: 0, tagged: 0, detailed: 0, chimneys: 0 };
+  const detail = opts.detail;
 
-  // előkészítés
   const items = [];
   for (const b of buildings) {
     const [cx, cz] = ringCentroid(b.outer);
@@ -216,7 +225,6 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
     items.push({ ...b, outer, holes, area, cx, cz, minX, maxX, minZ, maxZ, isPart, covered: 0 });
   }
 
-  // building:part → szülő épület
   const outlines = items.filter(i => !i.isPart);
   for (const part of items.filter(i => i.isPart)) {
     for (const o of outlines) {
@@ -224,18 +232,9 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
       if (pointInRing(part.cx, part.cz, o.outer)) { part.parent = o; o.covered += part.area; o.hasParts = true; break; }
     }
   }
-
-  // talajszint
-  for (const it of items) {
-    if (it.isPart) continue;
-    let g = hf.at(it.cx, it.cz);
-    for (const p of it.outer) g = Math.min(g, hf.at(p[0], p[1]));
-    it.ground = g;
-  }
-  for (const it of items) if (it.isPart) {
-    if (it.parent) it.ground = it.parent.ground;
-    else { let g = hf.at(it.cx, it.cz); for (const p of it.outer) g = Math.min(g, hf.at(p[0], p[1])); it.ground = g; }
-  }
+  const groundOf = (it) => { let g = hf.at(it.cx, it.cz); for (const p of it.outer) g = Math.min(g, hf.at(p[0], p[1])); return g; };
+  for (const it of items) if (!it.isPart) it.ground = groundOf(it);
+  for (const it of items) if (it.isPart) it.ground = it.parent ? it.parent.ground : groundOf(it);
 
   for (const it of items) {
     if (!it.isPart && it.hasParts && it.covered >= 0.5 * it.area) { stats.skippedOutlines++; continue; }
@@ -251,17 +250,17 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
     const rect = it.holes.length ? 0 : it.area / Math.max(1e-6, box.area);
     const def = defaults(type, it.area);
     const isChurch = CHURCH.has(type) || t.amenity === 'place_of_worship';
+    const inDetail = !!detail && Math.hypot(it.cx - detail.x, it.cz - detail.z) < detail.r;
 
     let H = parseLength(t.height), minH = parseLength(t.min_height);
     let levels = num(t['building:levels']); const minLevel = num(t['building:min_level']);
     const roofLevels = num(t['roof:levels']); let RH = parseLength(t['roof:height']);
-    let lh = def.lh;
+    const lh = def.lh;
     if (levels === undefined) levels = H ? Math.max(1, Math.round(H / lh)) : def.levels;
     levels = Math.max(0, Math.min(60, levels));
     if (minH === undefined) minH = minLevel ? minLevel * lh : 0;
     if (H !== undefined || t['building:levels'] !== undefined) stats.tagged++;
 
-    // tetőforma
     let shape = (t['roof:shape'] || '').toLowerCase();
     if (!shape && !it.isPart) {
       const pitchedOK = !FLAT_TYPES.has(type) && !(type === 'apartments' && levels >= 5) && levels <= 5 && it.area <= 4000;
@@ -272,7 +271,7 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
       } else shape = 'flat';
     }
     if (!shape) shape = 'flat';
-    const map = { 'half-hipped': 'hipped', gambrel: 'gabled', saltbox: 'gabled', round: 'gabled', side_hipped: 'hipped', 'side-hipped': 'hipped', crosspitched: 'hipped', many: 'hipped', double_saltbox: 'gabled', 'quadruple_saltbox': 'hipped', pyramid: 'pyramidal', 'cone': 'cone', 'onion': 'onion', 'dome': 'dome', 'skillion': 'skillion', 'lean_to': 'skillion' };
+    const map = { 'half-hipped': 'hipped', gambrel: 'gabled', saltbox: 'gabled', round: 'gabled', side_hipped: 'hipped', 'side-hipped': 'hipped', crosspitched: 'hipped', many: 'hipped', double_saltbox: 'gabled', quadruple_saltbox: 'hipped', pyramid: 'pyramidal', lean_to: 'skillion' };
     if (map[shape]) shape = map[shape];
     if (!['flat', 'gabled', 'hipped', 'pyramidal', 'skillion', 'mansard', 'dome', 'cone', 'onion'].includes(shape)) shape = 'flat';
     if ((shape === 'gabled' || shape === 'hipped' || shape === 'skillion') && (it.holes.length || rect < 0.6)) shape = it.area > 50 ? 'mansard' : 'flat';
@@ -294,14 +293,10 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
       }
     }
     let wallTop;
-    if (H !== undefined) {
-      if (H - RH < minH + 0.8) RH = Math.max(0, H - minH - 0.8);
-      wallTop = H - RH;
-    } else if (isChurch && t['building:levels'] === undefined && !it.isPart) {
-      wallTop = 12;
-    } else if (type === 'roof' && t['building:levels'] === undefined) {
-      wallTop = 3.5; minH = Math.max(minH, 3.0);
-    } else wallTop = Math.max(minH + 1, levels * lh);
+    if (H !== undefined) { if (H - RH < minH + 0.8) RH = Math.max(0, H - minH - 0.8); wallTop = H - RH; }
+    else if (isChurch && t['building:levels'] === undefined && !it.isPart) wallTop = 12;
+    else if (type === 'roof' && t['building:levels'] === undefined) { wallTop = 3.5; minH = Math.max(minH, 3.0); }
+    else wallTop = Math.max(minH + 1, levels * lh);
     if (wallTop <= minH) wallTop = minH + 0.5;
 
     const g = it.ground;
@@ -309,7 +304,6 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
     const yw = g + wallTop;
     const effLh = Math.max(2.4, Math.min(7, (wallTop - minH) / Math.max(1, levels - (minLevel || 0)))) || lh;
 
-    // színek
     const wcTag = t['building:colour'] || t['building:color'] || (it.parent && (it.parent.tags['building:colour'] || it.parent.tags['building:color']));
     const rcTag = t['roof:colour'] || t['roof:color'] || (it.parent && (it.parent.tags['roof:colour'] || it.parent.tags['roof:color']));
     let wallC = wcTag && parseColor(wcTag);
@@ -324,21 +318,19 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
       else if (shape === 'dome' || shape === 'onion') roofC = isChurch || it.isPart ? PAL.copper : PAL.towerSlate;
       else if (shape === 'cone' || (shape === 'pyramidal' && it.isPart)) roofC = PAL.towerSlate;
       else {
-        const h = hash(rid + 11);
-        const pal = h < 0.18 ? PAL.roofSlate : PAL.roofTile;
+        const pal = hash(rid + 11) < 0.18 ? PAL.roofSlate : PAL.roofTile;
         roofC = jitter(pal[Math.floor(hash(rid + 5) * pal.length)], rid, 0.07);
       }
     }
 
     const windowed = !NOWIN.has(type) && (wallTop - minH) >= 2.3;
     const wb = windowed ? walls : wallsPlain;
-    const UVW = 3.3; // ablakköz (m)
+    const UVW = 3.3;
 
-    // --- tető síkjai (min-of-planes modell) ---
     let planes = null;
     if (shape === 'gabled' || shape === 'hipped' || shape === 'skillion' || (shape === 'pyramidal' && rect > 0.85)) {
       let b = box;
-      if (shape === 'gabled' && (t['roof:orientation'] === 'across')) b = { ...box, ux: box.vx, uz: box.vz, vx: -box.ux, vz: -box.uz, hl: box.hw, hw: box.hl };
+      if (shape === 'gabled' && t['roof:orientation'] === 'across') b = { ...box, ux: box.vx, uz: box.vz, vx: -box.ux, vz: -box.uz, hl: box.hw, hw: box.hl };
       const s = RH / b.hw;
       if (shape === 'gabled') planes = [lin(b, 0, -s, RH), lin(b, 0, s, RH)];
       else if (shape === 'hipped') planes = [lin(b, 0, -s, RH), lin(b, 0, s, RH), lin(b, -s, 0, s * b.hl), lin(b, s, 0, s * b.hl)];
@@ -347,7 +339,6 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
     }
     const roofAt = (p) => { if (!planes) return 0; let m = Infinity; for (const L of planes) m = Math.min(m, evalL(L, p)); return Math.max(0, m); };
 
-    // falgyűrűk (gerinc-metszéspontokkal)
     let outerW = it.outer;
     if (planes && planes.length > 1) {
       for (let i = 0; i < planes.length; i++) for (let j = i + 1; j < planes.length; j++) {
@@ -356,7 +347,7 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
       }
     }
 
-    const addWalls = (ring, topFn) => {
+    const addWalls = (ring, topFn, buf, col, y0 = yb) => {
       let u = 0;
       for (let i = 0; i < ring.length; i++) {
         const p = ring[i], q = ring[(i + 1) % ring.length];
@@ -366,13 +357,19 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
         const tp = topFn(p), tq = topFn(q);
         const u0 = u / UVW, u1 = (u + len) / UVW; u += len;
         const v = y => (y - g) / effLh;
-        const P0 = [p[0], yb, p[1]], Q0 = [q[0], yb, q[1]], Q1 = [q[0], tq, q[1]], P1 = [p[0], tp, p[1]];
-        wb.tri(P0, Q0, Q1, n, wallC, [u0, v(yb)], [u1, v(yb)], [u1, v(tq)]);
-        wb.tri(P0, Q1, P1, n, wallC, [u0, v(yb)], [u1, v(tq)], [u0, v(tp)]);
+        const P0 = [p[0], y0, p[1]], Q0 = [q[0], y0, q[1]], Q1 = [q[0], tq, q[1]], P1 = [p[0], tp, p[1]];
+        buf.tri(P0, Q0, Q1, n, col, [u0, v(y0)], [u1, v(y0)], [u1, v(tq)]);
+        buf.tri(P0, Q1, P1, n, col, [u0, v(y0)], [u1, v(tq)], [u0, v(tp)]);
       }
     };
-    addWalls(outerW, p => yw + roofAt(p));
-    for (const h of it.holes) addWalls(h, () => yw);
+    addWalls(outerW, p => yw + roofAt(p), wb, wallC);
+    for (const h of it.holes) addWalls(h, () => yw, wb, wallC);
+
+    // Részletes zóna: lábazat (sötétebb sáv a fal alján)
+    if (inDetail && minH === 0 && wallTop >= 2.3) {
+      const so = insetRing(it.outer, -0.08);
+      if (so) addWalls(so, () => g + 0.6, wallsPlain, PAL.socle, g - 1);
+    }
 
     const UP = [0, 1, 0];
     const cap = (outer, holes, y) => {
@@ -388,7 +385,27 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
     let maxTop = yw;
     if (shape === 'flat' || RH <= 0.05) {
       cap(it.outer, it.holes, yw);
-      // alacsony attika lapos tetős, többszintes épületeken
+      // részletes zónában attika (mellvéd) a lapostetőn
+      if (inDetail && it.area > 60 && !it.holes.length) {
+        const ins = insetRing(it.outer, 0.35);
+        if (ins) {
+          for (let i = 0; i < it.outer.length; i++) {
+            const j = (i + 1) % it.outer.length, p = ins[i], q = ins[j];
+            const dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1;
+            const want = [-dz / l, 0, dx / l];
+            wallsPlain.tri([p[0], yw, p[1]], [q[0], yw, q[1]], [q[0], yw + 0.6, q[1]], want, wallC);
+            wallsPlain.tri([p[0], yw, p[1]], [q[0], yw + 0.6, q[1]], [p[0], yw + 0.6, p[1]], want, wallC);
+          }
+          addWalls(it.outer, () => yw + 0.6, wallsPlain, wallC, yw - 0.01);
+          const o = it.outer;
+          for (let i = 0; i < o.length; i++) {
+            const j = (i + 1) % o.length;
+            roofs.tri([o[i][0], yw + 0.6, o[i][1]], [o[j][0], yw + 0.6, o[j][1]], [ins[j][0], yw + 0.6, ins[j][1]], UP, wallC);
+            roofs.tri([o[i][0], yw + 0.6, o[i][1]], [ins[j][0], yw + 0.6, ins[j][1]], [ins[i][0], yw + 0.6, ins[i][1]], UP, wallC);
+          }
+          maxTop = yw + 0.6;
+        }
+      }
     } else if (planes) {
       stats.pitched++;
       planes.forEach((L, i) => {
@@ -399,19 +416,33 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
           poly = clipHalf(poly, p => evalL(L, p) - evalL(Lj, p));
         }
         if (poly.length < 3 || Math.abs(signedArea(poly)) < 0.01) return;
-        const tris = triangulate(poly, []);
-        for (const [a, b, c] of tris) {
+        for (const [a, b, c] of triangulate(poly, [])) {
           const A = poly[a], B = poly[b], C = poly[c];
           const y = p => yw + Math.max(0, evalL(L, p));
           roofs.tri([A[0], y(A), A[1]], [B[0], y(B), B[1]], [C[0], y(C), C[1]], UP, roofC);
         }
       });
       maxTop = yw + RH;
+      // Részletes zóna: kémény(ek) a lakóházakon (illusztratív elhelyezés)
+      if (inDetail && HOUSEY.has(type) && it.area < 600 && shape !== 'skillion') {
+        const nCh = it.area > 180 ? 2 : 1;
+        for (let k = 0; k < nCh; k++) {
+          const su = (k === 0 ? 0.35 : -0.4) * box.hl, sv = (hash(rid + k) - 0.5) * 0.6 * box.hw;
+          const px = box.cx + box.ux * su + box.vx * sv, pz = box.cz + box.uz * su + box.vz * sv;
+          if (!pointInRing(px, pz, it.outer)) continue;
+          const ry = yw + roofAt([px, pz]);
+          const top = Math.max(ry + 0.9, yw + RH + 0.5);
+          wallsPlain.box(px, pz, box.ux, box.uz, 0.3, 0.3, ry - 0.5, top, PAL.brick);
+          wallsPlain.box(px, pz, box.ux, box.uz, 0.38, 0.38, top, top + 0.12, PAL.socle);
+          stats.chimneys++;
+          maxTop = Math.max(maxTop, top + 0.12);
+        }
+      }
     } else if (shape === 'mansard') {
       stats.pitched++;
       const w = Math.min(5, Math.max(0.8, thick * 0.32));
       const inO = insetRing(it.outer, w);
-      const inH = it.holes.map(h => insetRing(h, w));
+      const inH = it.holes.map(h => { const r = insetRing(orient(h, true), -w); return r ? orient(r, false) : null; });
       if (!inO || inH.some(h => !h)) { cap(it.outer, it.holes, yw); }
       else {
         const yt = yw + RH;
@@ -419,19 +450,19 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
           for (let i = 0; i < ring.length; i++) {
             const j = (i + 1) % ring.length;
             const p = ring[i], q = ring[j], P = inset[i], Q = inset[j];
-            const dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1;
-            const want = [dz / l, 1, -dx / l];
+            const mx = (P[0] + Q[0]) / 2 - (p[0] + q[0]) / 2, mz = (P[1] + Q[1]) / 2 - (p[1] + q[1]) / 2;
+            const ml = Math.hypot(mx, mz) || 1;
+            const want = [-mx / ml, 1, -mz / ml];
             roofs.tri([p[0], yw, p[1]], [q[0], yw, q[1]], [Q[0], yt, Q[1]], want, roofC);
             roofs.tri([p[0], yw, p[1]], [Q[0], yt, Q[1]], [P[0], yt, P[1]], want, roofC);
           }
         };
         slope(it.outer, inO);
-        it.holes.forEach((h, k) => slope(h, inH[k]));
+        it.holes.forEach((h, k) => { const hp = orient(h, true); const ip = orient(inH[k], true); slope(hp, ip); });
         cap(inO, inH, yt);
         maxTop = yt;
       }
     } else {
-      // profil-tetők: dome, cone, onion, pyramidal (nem téglalap)
       stats.pitched++;
       const [cx, cz] = ringCentroid(it.outer);
       let prof;
@@ -452,19 +483,15 @@ export function generateBuildings(buildings, hf, triangulate, parseColor, proj) 
           if (s1 > 1e-6) roofs.tri(P0, Q1, P1, want, roofC);
         }
       }
-      if (shape === 'onion' || shape === 'cone') {
-        // kis gömb/csúcsdísz
-        maxTop = yw + RH;
-      }
       maxTop = yw + RH;
     }
 
-    stats.total++; if (it.isPart) stats.parts++;
+    stats.total++; if (it.isPart) stats.parts++; if (inDetail) stats.detailed++;
     picks.push({
       id: it.id, osmType: it.type, tags: t, parentTags: it.parent ? it.parent.tags : null, type,
       ring: it.outer, holes: it.holes, yb: Math.max(yb, g - 0.5), yt: maxTop, ground: g,
       minX: it.minX, maxX: it.maxX, minZ: it.minZ, maxZ: it.maxZ, cx: it.cx, cz: it.cz, area: it.area,
-      height: maxTop - g, levels, estimated: H === undefined && t['building:levels'] === undefined, shape
+      height: maxTop - g, levels, estimated: H === undefined && t['building:levels'] === undefined, shape, inDetail
     });
   }
 

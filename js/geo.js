@@ -4,7 +4,7 @@
 const R = 6378137;
 const D2R = Math.PI / 180;
 
-/** Helyi, kelet–dél tengelyű sík vetület méterben (x = kelet, z = dél). */
+/** Helyi sík vetület méterben (x = kelet, z = dél). */
 export class Projection {
   constructor(bbox) {
     this.lat0 = (bbox.south + bbox.north) / 2;
@@ -42,7 +42,7 @@ export function loadImage(url, timeoutMs = 20000) {
   });
 }
 
-/** Csempék letöltése és összefűzése egy vászonra (párhuzamos letöltés). */
+/** Csempék letöltése és összefűzése egy vászonra. */
 export async function loadTileMosaic(urlTpl, zoom, bbox, onProgress, concurrency = 8) {
   const x0 = Math.floor(lon2tx(bbox.west, zoom)), x1 = Math.floor(lon2tx(bbox.east, zoom));
   const y0 = Math.floor(lat2ty(bbox.north, zoom)), y1 = Math.floor(lat2ty(bbox.south, zoom));
@@ -58,10 +58,8 @@ export async function loadTileMosaic(urlTpl, zoom, bbox, onProgress, concurrency
     while (idx < jobs.length) {
       const [x, y] = jobs[idx++];
       const url = urlTpl.replace('{z}', zoom).replace('{x}', x).replace('{y}', y);
-      try {
-        const img = await loadImage(url);
-        ctx.drawImage(img, (x - x0) * 256, (y - y0) * 256);
-      } catch (e) { failed++; failedTiles.push([x - x0, y - y0]); }
+      try { const img = await loadImage(url); ctx.drawImage(img, (x - x0) * 256, (y - y0) * 256); }
+      catch (e) { failed++; failedTiles.push([x - x0, y - y0]); }
       done++;
       onProgress && onProgress(done, jobs.length);
     }
@@ -70,19 +68,16 @@ export async function loadTileMosaic(urlTpl, zoom, bbox, onProgress, concurrency
   return { canvas, ctx, zoom, txMin: x0, tyMin: y0, nx, ny, failed, total: jobs.length, failedTiles };
 }
 
-/** Domborzati modell: Terrarium csempékből magasság-mintavételező. */
+/** Domborzati modell Terrarium-csempékből. */
 export class DEM {
-  constructor() { this.flat = true; this.minElev = 0; this.maxElev = 0; }
-
+  constructor() { this.flat = true; }
   static async load(cfg, bbox, onProgress) {
     const dem = new DEM();
     try {
       const m = await loadTileMosaic(cfg.dem.url, cfg.dem.zoom, bbox, onProgress, 6);
       if (m.failed === m.total) throw new Error('Egyetlen DEM-csempe sem töltődött le');
       const { width, height } = m.canvas;
-      let data;
-      try { data = m.ctx.getImageData(0, 0, width, height).data; }
-      catch (e) { throw new Error('DEM: CORS hiba'); }
+      const data = m.ctx.getImageData(0, 0, width, height).data;
       const elev = new Float32Array(width * height);
       const bad = new Uint8Array(width * height);
       for (const [tx, ty] of m.failedTiles)
@@ -96,22 +91,12 @@ export class DEM {
       const mean = n ? sum / n : 0;
       for (let i = 0; i < elev.length; i++) if (Number.isNaN(elev[i])) elev[i] = mean;
       Object.assign(dem, { elev, w: width, h: height, zoom: m.zoom, txMin: m.txMin, tyMin: m.tyMin, flat: false });
-      // min/max a bbox-on belül
-      let mn = Infinity, mx = -Infinity;
-      for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) {
-        const lat = bbox.south + (bbox.north - bbox.south) * i / 40;
-        const lon = bbox.west + (bbox.east - bbox.west) * j / 40;
-        const e = dem.sample(lat, lon); mn = Math.min(mn, e); mx = Math.max(mx, e);
-      }
-      dem.minElev = mn; dem.maxElev = mx;
     } catch (e) {
       console.warn('DEM nem elérhető, sík terep:', e);
       dem.flat = true; dem.error = e.message;
     }
     return dem;
   }
-
-  /** Tengerszint feletti magasság (m) bilineáris interpolációval. */
   sample(lat, lon) {
     if (this.flat) return 0;
     const px = (lon2tx(lon, this.zoom) - this.txMin) * 256 - 0.5;
@@ -125,10 +110,10 @@ export class DEM {
   }
 }
 
-/** Helyi magasság-mező a modellhez: rácsra mintavételezve, gyors lekérdezéssel. */
+/** Helyi magasságmező (rács), gyors lekérdezéssel. */
 export class HeightField {
   constructor(proj, dem, exaggeration, res = 256) {
-    this.proj = proj; this.res = res;
+    this.proj = proj; this.res = res; this.exaggeration = exaggeration;
     const n = res + 1;
     this.h = new Float32Array(n * n);
     let mn = Infinity;
@@ -143,7 +128,6 @@ export class HeightField {
     for (let k = 0; k < this.h.length; k++) { this.h[k] = (this.h[k] - mn) * exaggeration; mx = Math.max(mx, this.h[k]); }
     this.maxH = mx;
   }
-  /** Magasság (helyi méter) az x,z pontban. */
   at(x, z) {
     const r = this.res, n = r + 1;
     let fx = (x - this.proj.minX) / this.proj.width * r, fz = (z - this.proj.minZ) / this.proj.depth * r;
@@ -152,6 +136,8 @@ export class HeightField {
     const a = this.h[j * n + i], b = this.h[j * n + i + 1], c = this.h[(j + 1) * n + i], d = this.h[(j + 1) * n + i + 1];
     return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
   }
+  /** Valós (túlzás nélküli) tengerszint feletti magasság. */
+  realElev(x, z) { return this.baseElev + this.at(x, z) / this.exaggeration; }
 }
 
 /** Légifotó vászon pontosan a bbox-ra vágva. */

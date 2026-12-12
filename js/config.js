@@ -1,40 +1,49 @@
 // ============================================================
 //  Kaposvár VR terepasztal – beállítások
-//  Itt módosíthatod a kivágott területet, a léptéket stb.
 // ============================================================
 export const CONFIG = {
   title: 'KAPOSVÁR',
-  subtitle: 'Belváros – terepasztal',
+  subtitle: 'Belváros és Irinyi J. utca környéke',
 
-  // A modellezett terület (WGS84 fok). Alapértelmezés: belváros a Kossuth tér körül
-  // kb. 2,6 km × 1,95 km. Nagyobb terület = több épület = lassabb betöltés a Questen.
-  bbox: { south: 46.3500, west: 17.7790, north: 46.3675, east: 17.8130 },
+  // A modellezett terület (WGS84 fok), kb. 2,9 km × 2,4 km.
+  // Nagyobb terület = több épület = lassabb betöltés a Questen.
+  bbox: { south: 46.3490, west: 17.7780, north: 46.3705, east: 17.8150 },
 
-  // Makett lépték (1:1000 → 1 km = 1 m az asztalon)
-  scale: 1 / 1000,
+  // Otthon – ezt a címet keresi az OSM-adatokban, ha ott nincs: Nominatim geokódoló
+  home: { street: 'Irinyi János utca', housenumber: '23', city: 'Kaposvár', label: 'Otthon' },
+  // Végső tartalék (az Irinyi J. utca környéke), ha a cím sehol nem található
+  homeFallback: { lat: 46.3645, lon: 17.8030 },
+  detailRadius: 450,          // részletesen kidolgozott zóna sugara az otthon körül (m)
+  detailTextureSize: 4096,    // a részletes zóna térkép-felbontása (px) → kb. 0,22 m/pixel
 
-  // Domborzat függőleges túlzása (1.0 = valós). Kaposvár dombos, 1.5–2 látványosabb.
-  verticalExaggeration: 1.0,
+  // Útvonaltervezés
+  routing: {
+    walkSpeedKmh: 5.0,        // sík terepen; emelkedőn/lejtőn a Tobler-féle túrafüggvény módosít
+    carUrbanFactor: 0.75,     // a megengedett sebesség ekkora része az átlagos városi haladás
+    carJunctionSec: 3,        // kereszteződésenkénti időveszteség (autó)
+    carSignalSec: 18,         // jelzőlámpánkénti átlagos várakozás (autó)
+    carParkingSec: 120        // parkolóhely-keresés + kiszállás (autós időhöz adva)
+  },
 
-  tableHeight: 0.78,          // asztallap magassága (m)
-  plinthDepth: 25,            // makett talapzat vastagsága (valós méterben)
+  scale: 1 / 1000,            // makett lépték (1:1000 → 1 km = 1 m)
+  verticalExaggeration: 1.0,  // domborzat függőleges túlzása
+  tableHeight: 0.78,
+  plinthDepth: 25,            // talapzat vastagsága (valós méterben)
 
-  // Előre letöltött OSM-adat (ajánlott – lásd README). Ha nincs, élőben tölt az Overpassról.
   localDataUrl: 'data/kaposvar-osm.json',
   overpassEndpoints: [
     'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
     'https://overpass.private.coffee/api/interpreter'
   ],
+  nominatimUrl: 'https://nominatim.openstreetmap.org/search',
 
-  // Domborzat: AWS Terrain Tiles (Terrarium kódolás, nyílt adat)
   dem: { zoom: 15, url: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png' },
-
-  // Légifotó (opcionális nézet, az A gombbal váltható)
   aerial: { zoom: 17, url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}' },
 
-  mapTextureSize: 4096,       // a rajzolt térkép-textúra szélessége (px)
-  maxTrees: 14000,            // fák maximális száma (teljesítmény!)
-  labelCount: 22,             // ennyi nevezetes épület kap feliratot
+  mapTextureSize: 4096,
+  maxTrees: 14000,
+  labelCount: 22,
+  houseNumberLabels: 450,     // házszám-feliratok max. száma a részletes zónában
   shadows: true
 };
